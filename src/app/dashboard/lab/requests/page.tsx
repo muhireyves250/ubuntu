@@ -1,115 +1,155 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import Link from "next/link";
 import { RoleGuard } from "@/components/role-guard";
 import { useLabRequests } from "@/lib/patients/lab-requests";
-
 import { IconSearch } from "@/components/dashboard/icons";
-import Link from "next/link";
-import { formatExactDateTime } from "@/lib/format";
+import { PriorityBadge, StatusBadge } from "@/components/lab/lab-badges";
+import { formatExactDateTime, getInitials } from "@/lib/format";
+import { queueFor, waitingLabel } from "@/lib/lab/queue";
+import type { LabPriority, LabRequest, LabStatus } from "@/lib/patients/types";
+
+const TABS: { status: LabStatus; label: string }[] = [
+  { status: "Pending", label: "Waiting to start" },
+  { status: "In Progress", label: "In progress" },
+  { status: "Completed", label: "Results sent" },
+];
+
+const CARD_ACCENT: Record<LabPriority, string> = {
+  Emergency: "border-l-red-500",
+  Urgent: "border-l-orange-400",
+  Normal: "border-l-zinc-200 dark:border-l-zinc-700",
+};
+
+function RequestCard({ req }: { req: LabRequest }) {
+  const tests = req.requestedInvestigatonNames;
+  const waiting = req.status !== "Completed";
+  return (
+    <Link
+      href={`/dashboard/lab/requests/${req.id}`}
+      className={`group flex flex-col gap-3 rounded-xl border border-l-4 border-zinc-200 bg-white p-4 shadow-sm transition hover:border-teal-300 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900 ${CARD_ACCENT[req.priority]}`}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-teal-100 text-sm font-semibold text-teal-800 dark:bg-teal-950 dark:text-teal-300">
+            {getInitials(req.patientName)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-base font-semibold text-zinc-900 dark:text-zinc-50">{req.patientName}</p>
+            <p className="truncate text-xs text-zinc-500 tabular-nums dark:text-zinc-400">
+              {req.patientId} · {req.patientAge} yrs
+              {req.currentGestationWeeks != null && ` · ${req.currentGestationWeeks} weeks pregnant`}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {req.priority !== "Normal" && <PriorityBadge priority={req.priority} />}
+          <StatusBadge status={req.status} />
+        </div>
+      </div>
+
+      {tests.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {tests.map((t) => (
+            <span
+              key={t}
+              className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+            >
+              {t}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2.5 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+        <span>
+          Requested by <span className="font-medium text-zinc-700 dark:text-zinc-300">{req.requestingNurseId}</span>
+          {" · "}
+          {formatExactDateTime(req.requestDate)}
+        </span>
+        <span className={`font-semibold ${waiting ? "text-amber-700 dark:text-amber-400" : "text-zinc-500"}`}>
+          {waiting ? waitingLabel(req.requestDate) : req.acceptedBy ? `Done by ${req.acceptedBy}` : "Done"}
+        </span>
+      </div>
+    </Link>
+  );
+}
 
 export default function LabRequestsPage() {
   const requests = useLabRequests();
-  const [filter, setFilter] = useState("");
+  const [tab, setTab] = useState<LabStatus>("Pending");
+  const [query, setQuery] = useState("");
 
+  const counts = useMemo(() => {
+    const c: Record<LabStatus, number> = { Pending: 0, "In Progress": 0, Completed: 0 };
+    for (const r of requests) c[r.status] += 1;
+    return c;
+  }, [requests]);
 
-  const filteredRequests = requests.filter((r) =>
-    r.patientId.toLowerCase().includes(filter.toLowerCase()) ||
-    r.patientPhone.toLowerCase().includes(filter.toLowerCase()) ||
-    r.id.toLowerCase().includes(filter.toLowerCase())
-  ).sort((a, b) => new Date(b.requestDate).getTime() - new Date(a.requestDate).getTime());
+  const shown = useMemo(() => queueFor(requests, tab, query), [requests, tab, query]);
 
   return (
     <RoleGuard roles={["lab_nurse"]}>
       <div className="flex flex-col gap-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-300 bg-[#ffeedb] px-4 py-3 shadow-sm dark:border-zinc-700 dark:bg-orange-950/40">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-300 bg-[#ffeedb] px-5 py-4 shadow-sm dark:border-zinc-700 dark:bg-orange-950/40">
           <div>
-            <h1 className="font-semibold text-zinc-900 dark:text-zinc-50">
-              Laboratory Requests
-            </h1>
+            <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">Laboratory requests</h1>
             <p className="text-sm text-zinc-600 dark:text-zinc-400">
-              Manage pending and active requests
+              Most urgent first, then whoever has waited longest.
             </p>
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-300 bg-[#ffeedb] p-3 shadow-sm dark:border-zinc-700 dark:bg-orange-950/40">
-          <div className="flex min-w-48 flex-1 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900">
+          <div className="flex min-w-56 flex-1 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-3 py-2 sm:max-w-sm dark:border-zinc-700 dark:bg-zinc-900">
             <IconSearch className="h-4 w-4 text-zinc-400" />
             <input
-              type="text"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Search by ID or Phone"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search name, ID, phone or request number"
+              aria-label="Search requests"
               className="w-full bg-transparent text-sm text-zinc-900 outline-none placeholder:text-zinc-400 dark:text-zinc-50"
             />
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-zinc-300 bg-[#ffeedb] shadow-sm dark:border-zinc-700 dark:bg-orange-950/40">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-zinc-300 bg-[#ffeedb] text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-700 dark:bg-orange-950/40 dark:text-zinc-400">
-               <tr>
-                <th className="px-4 py-3">Req ID</th>
-                <th className="px-4 py-3">Patient</th>
-                <th className="px-4 py-3">Priority</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3">Requested Time</th>
-                <th className="px-4 py-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-200 dark:divide-zinc-800">
-              {filteredRequests.map((req) => (
-                <tr
-                  key={req.id}
-                  className="bg-white transition-colors hover:bg-zinc-50 dark:bg-zinc-900 dark:hover:bg-zinc-800/60"
+        <div role="tablist" aria-label="Request status" className="flex flex-wrap gap-2">
+          {TABS.map((t) => {
+            const active = tab === t.status;
+            return (
+              <button
+                key={t.status}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(t.status)}
+                className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition ${
+                  active
+                    ? "bg-[#0f766e] text-white shadow-sm"
+                    : "border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                }`}
+              >
+                {t.label}
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${active ? "bg-white/20" : "bg-zinc-100 dark:bg-zinc-800"}`}
                 >
-                  <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-50">{req.id}</td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-col">
-                      <span className="font-semibold text-zinc-900 dark:text-zinc-100">{req.patientName}</span>
-                      <span className="text-xs text-zinc-500">{req.patientId}</span>
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${
-                      req.priority === "Emergency" ? "bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-300" :
-                      req.priority === "Urgent" ? "bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300" :
-                      "bg-zinc-100 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-300"
-                    }`}>
-                      {req.priority}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={`inline-flex rounded-sm px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                      req.status === "Pending" ? "bg-yellow-100 text-yellow-800 dark:bg-yellow-950 dark:text-yellow-400" :
-                      req.status === "In Progress" ? "bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-400" :
-                      "bg-teal-100 text-teal-800 dark:bg-teal-950 dark:text-teal-400"
-                    }`}>
-                      {req.status.replace("_", " ")}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">{formatExactDateTime(req.requestDate)}</td>
-                  <td className="px-4 py-3 text-right">
-                    <Link
-                      href={`/dashboard/lab/requests/${req.id}`}
-                      className="inline-flex rounded-md bg-[#0f766e] px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-teal-800"
-                    >
-                      View
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-              {filteredRequests.length === 0 && (
-                <tr className="bg-white dark:bg-zinc-900">
-                  <td colSpan={6} className="px-4 py-8 text-center text-zinc-500 dark:text-zinc-400">
-                    No requests found matching your search.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+                  {counts[t.status]}
+                </span>
+              </button>
+            );
+          })}
         </div>
+
+        {shown.length === 0 ? (
+          <p className="rounded-xl border border-dashed border-zinc-300 bg-white px-4 py-10 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400">
+            {query ? "No requests match your search." : "Nothing here right now."}
+          </p>
+        ) : (
+          <div className="grid gap-3 lg:grid-cols-2">
+            {shown.map((req) => (
+              <RequestCard key={req.id} req={req} />
+            ))}
+          </div>
+        )}
       </div>
     </RoleGuard>
   );

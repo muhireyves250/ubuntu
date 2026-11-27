@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { RoleGuard } from "@/components/role-guard";
 import {
@@ -11,6 +11,10 @@ import {
   LabRequest,
 } from "@/lib/patients/lab-requests";
 import type { LabTestResult } from "@/lib/patients/types";
+import { useClinicalReference } from "@/lib/patients/clinical-reference-api";
+import { PriorityBadge, StatusBadge } from "@/components/lab/lab-badges";
+import { formatExactDateTime } from "@/lib/format";
+import { waitingLabel } from "@/lib/lab/queue";
 import { getStoredAuthenticatedUser } from "@/lib/auth/auth-context";
 import type { AuthenticatedUser } from "@/lib/auth/auth-context";
 import { CriticalAlertModal } from "@/components/dashboard/critical-alert-modal";
@@ -144,16 +148,72 @@ function readSessionUser(): AuthenticatedUser | null {
 
 type ResultForm = { result: string; unit: string; interp: LabTestResult["interpretation"] };
 
-function buildInitialForm(request: LabRequest): Record<string, ResultForm> {
+// New rows start with the unit the catalog records the test in (Hb in g/dL…).
+function buildInitialForm(request: LabRequest, units: Record<string, string>): Record<string, ResultForm> {
   const initForm: Record<string, ResultForm> = {};
   request.requestedInvestigatonNames.forEach((name) => {
     const existing = request.results.find((r) => r.testName === name);
     initForm[name] = existing
       ? { result: existing.result, unit: existing.unit, interp: existing.interpretation }
-      : { result: "", unit: "", interp: "Normal" };
+      : { result: "", unit: units[name] ?? "", interp: "Normal" };
   });
   return initForm;
 }
+
+const INTERPRETATIONS: { value: LabTestResult["interpretation"]; active: string }[] = [
+  { value: "Normal", active: "bg-teal-600 text-white border-teal-600" },
+  { value: "Abnormal", active: "bg-orange-500 text-white border-orange-500" },
+  { value: "Critical", active: "bg-red-600 text-white border-red-600" },
+];
+
+function InterpretationPicker({
+  value,
+  disabled,
+  onChange,
+  label,
+}: {
+  value: LabTestResult["interpretation"];
+  disabled: boolean;
+  onChange: (v: LabTestResult["interpretation"]) => void;
+  label: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={`${label} interpretation`} className="inline-flex overflow-hidden rounded-lg border border-zinc-300 dark:border-zinc-700">
+      {INTERPRETATIONS.map((opt) => {
+        const active = value === opt.value;
+        return (
+          <button
+            key={opt.value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            disabled={disabled}
+            onClick={() => onChange(opt.value)}
+            className={`border-l px-3 py-1.5 text-xs font-semibold first:border-l-0 disabled:opacity-60 ${
+              active
+                ? opt.active
+                : "border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+            }`}
+          >
+            {opt.value}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function InfoRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
+      <span className="text-zinc-500 dark:text-zinc-400">{label}</span>
+      <span className="text-right font-medium text-zinc-900 tabular-nums dark:text-zinc-100">{children}</span>
+    </div>
+  );
+}
+
+const CARD = "rounded-xl border border-zinc-300 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-900";
+const CARD_TITLE = "mb-2 text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400";
 
 function RequestDetailContent({
   requestId,
@@ -182,6 +242,9 @@ function RequestDetailContent({
   const [error, setError] = useState<string | null>(null);
   const [isAccepting, setIsAccepting] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Submitting is two steps: review what will be sent, then send.
+  const [reviewing, setReviewing] = useState(false);
+  const symptomLabel = new Map(useClinicalReference().symptoms.map((s) => [s.id, s.label]));
 
   // Re-sync the results form whenever the fetched request's identity or
   // status changes (e.g. right after accept flips Pending -> In Progress),
@@ -192,9 +255,9 @@ function RequestDetailContent({
     const key = `${request.id}:${request.status}`;
     if (formSyncKeyRef.current !== key) {
       formSyncKeyRef.current = key;
-      setResultsForm(buildInitialForm(request));
+      setResultsForm(buildInitialForm(request, catalog.units));
     }
-  }, [request]);
+  }, [request, catalog.units]);
 
   // The answer lists come with the catalog; wait for it so the form never
   // flashes free-text boxes in place of dropdowns.
@@ -254,6 +317,11 @@ function RequestDetailContent({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!request || isSubmitting) return;
+    // First submit (the form's own checks have passed): show the review.
+    if (!reviewing) {
+      setReviewing(true);
+      return;
+    }
     setError(null);
     setIsSubmitting(true);
     try {
@@ -283,6 +351,16 @@ function RequestDetailContent({
     }
   }
 
+  const isLocked = request.status === "Completed";
+  const enteredCount = request.requestedInvestigatonNames.filter((n) => (resultsForm[n]?.result ?? "").trim() !== "").length;
+  const totalCount = request.requestedInvestigatonNames.length;
+  const vitals = request.vitals;
+  // "None", "No", "Nil"… recorded in the allergies field mean no allergies.
+  const hasAllergies = !!request.allergies && !/^\s*(none|no|nil|n\/a|-)\s*$/i.test(request.allergies);
+  const visitLabel =
+    request.visitNumber > 0 ? `ANC visit ${request.visitNumber} · ${request.visitType}` : request.visitType;
+  const waiting = request.status !== "Completed";
+
   return (
     <>
       {alertState.open && (
@@ -295,283 +373,343 @@ function RequestDetailContent({
         />
       )}
       <div className="flex flex-col gap-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-300 bg-[#ffeedb] px-5 py-4 shadow-sm dark:border-zinc-700 dark:bg-orange-950/40">
-          <div>
-            <h1 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">
-              Laboratory Request: {request.id}
-            </h1>
-            <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">
-              Priority:{" "}
-              <span
-                className={`font-semibold ${
-                  request.priority === "Emergency"
-                    ? "text-red-600 dark:text-red-400"
-                    : request.priority === "Urgent"
-                      ? "text-orange-600 dark:text-orange-400"
-                      : "text-zinc-800 dark:text-zinc-200"
-                }`}
+        {/* Who and what: the patient, the request and how long it has waited */}
+        <div className="rounded-xl border border-zinc-300 bg-[#ffeedb] px-5 py-4 shadow-sm dark:border-zinc-700 dark:bg-orange-950/40">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <Link
+                href="/dashboard/lab/requests"
+                className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400"
               >
-                {request.priority}
-              </span>{" "}
-              • Status: <span className="font-semibold">{request.status}</span>
-            </p>
-          </div>
-          <Link
-            href="/dashboard/lab/requests"
-            className="text-sm font-medium text-teal-700 hover:underline dark:text-teal-400"
-          >
-            ← Back to Queue
-          </Link>
-        </div>
-
-        {/* Patient Minimal Info Block */}
-        <div className="rounded-xl border border-zinc-300 bg-[#ffeedb] p-4 shadow-sm dark:border-zinc-700 dark:bg-orange-950/40">
-          <h2 className="mb-3 text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-            Patient Details (Limited Access)
-          </h2>
-          <div className="rounded-lg border border-zinc-300 bg-white p-4 dark:border-zinc-700 dark:bg-zinc-900">
-            <div className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
-              <div>
-                <p className="mb-1 text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">
-                  Patient Name
-                </p>
-                <p className="font-medium text-zinc-900 dark:text-zinc-100">{request.patientName}</p>
-              </div>
-              <div>
-                <p className="mb-1 text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">
-                  Patient ID
-                </p>
-                <p className="font-medium text-zinc-900 dark:text-zinc-100">{request.patientId}</p>
-              </div>
-              <div>
-                <p className="mb-1 text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">
-                  Age / Gestational
-                </p>
-                <p className="font-medium text-zinc-900 dark:text-zinc-100">
-                  {request.patientAge} yrs / {request.gestationalAge}
-                </p>
-              </div>
-              <div>
-                <p className="mb-1 text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">
-                  Pregnancy / Visit
-                </p>
-                <p className="font-medium text-zinc-900 dark:text-zinc-100">
-                  G{request.pregnancyNumber} / V{request.visitNumber} ({request.visitType})
-                </p>
-              </div>
+                ← Back to requests
+              </Link>
+              <h1 className="mt-1 text-xl font-bold text-zinc-900 dark:text-zinc-50">{request.patientName}</h1>
+              <p className="mt-0.5 text-sm text-zinc-600 tabular-nums dark:text-zinc-400">
+                {request.patientId} · {request.patientAge} yrs
+                {request.currentGestationWeeks != null && ` · ${request.currentGestationWeeks} weeks pregnant`}
+                {request.patientPhone && ` · ${request.patientPhone}`}
+              </p>
             </div>
-            <div className="mt-4 border-t border-zinc-200 pt-3 dark:border-zinc-800">
-              <p className="mb-1 text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">
-                Clinical Notes
-              </p>
-              <p className="text-sm font-medium italic text-zinc-800 dark:text-zinc-200">
-                {request.clinicalNotes || "None"}
-              </p>
-              {request.allergies && (
-                <p className="mt-2 text-sm font-medium text-red-600">Allergies: {request.allergies}</p>
-              )}
+            <div className="flex flex-wrap items-center gap-2">
+              <PriorityBadge priority={request.priority} />
+              <StatusBadge status={request.status} />
             </div>
           </div>
-        </div>
-
-        {/* Action Panel */}
-        {request.status === "Pending" ? (
-          <div className="group relative overflow-hidden rounded-xl border border-teal-200 bg-linear-to-br from-teal-50 to-white p-8 text-center shadow-md transition-all hover:shadow-lg dark:border-teal-900/50 dark:from-teal-950/40 dark:to-zinc-950">
-            <div className="absolute -right-10 -top-10 h-32 w-32 rounded-full bg-teal-100/50 blur-3xl transition-all group-hover:scale-110 dark:bg-teal-900/20" />
-            <h3 className="relative z-10 mb-3 text-xl font-bold tracking-tight text-teal-950 dark:text-teal-100">
-              Request is Pending
-            </h3>
-            <p className="relative z-10 mx-auto mb-8 max-w-md text-sm leading-relaxed text-teal-700/90 dark:text-teal-300/80">
-              Only one laboratory nurse can handle this request at a time. Accept the request to lock
-              it to yourself and begin processing the samples.
-            </p>
-            <button
-              type="button"
-              onClick={handleAccept}
-              disabled={isAccepting}
-              className="relative z-10 inline-flex items-center justify-center rounded-xl bg-teal-900 px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-teal-900/20 transition-all hover:-translate-y-0.5 hover:bg-teal-800 hover:shadow-xl active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isAccepting ? "Accepting…" : "Accept Request & Begin Tests"}
-            </button>
-            {error && (
-              <p className="relative z-10 mt-4 rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
-                {error}
-              </p>
+          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 border-t border-zinc-300/60 pt-3 text-sm text-zinc-700 dark:border-zinc-700 dark:text-zinc-300">
+            <span>
+              Requested by <span className="font-semibold">{request.requestingNurseId}</span> ·{" "}
+              {formatExactDateTime(request.requestDate)}
+            </span>
+            {waiting && (
+              <span className="font-semibold text-amber-700 dark:text-amber-400">
+                {waitingLabel(request.requestDate)}
+              </span>
+            )}
+            {request.acceptedBy && (
+              <span>
+                Taken by <span className="font-semibold">{request.acceptedBy}</span>
+                {request.acceptedAt && ` · ${formatExactDateTime(request.acceptedAt)}`}
+              </span>
             )}
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="flex flex-col gap-6">
-            <div className="rounded-xl border border-zinc-300 bg-[#ffeedb] p-5 shadow-sm dark:border-zinc-700 dark:bg-orange-950/40">
-              <h2 className="mb-4 text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-                Perform Laboratory Tests
-              </h2>
+        </div>
 
-              <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-zinc-200 bg-zinc-50/50 text-[11px] uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/50 dark:text-zinc-400">
-                    <tr>
-                      <th className="px-4 py-2 font-semibold">Test Name</th>
-                      <th className="px-4 py-2 font-semibold">Result Value</th>
-                      <th className="px-4 py-2 font-semibold">Unit</th>
-                      <th className="px-4 py-2 font-semibold">Interpretation</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/50">
-                    {groupedTestNames.map(([category, testNames]) => (
-                      <Fragment key={category}>
-                        <tr className="bg-zinc-50 dark:bg-zinc-950/60">
-                          <td
-                            colSpan={4}
-                            className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400"
-                          >
-                            {category}
-                          </td>
-                        </tr>
-                        {testNames.map((testName) => (
-                          <tr
-                            key={testName}
-                            className="transition-colors hover:bg-zinc-50/50 dark:hover:bg-zinc-800/20"
-                          >
-                            <td className="px-4 py-2.5 font-medium text-zinc-900 dark:text-zinc-100">
-                              {testName}
-                            </td>
-                            <td className="px-4 py-2.5">
-                              {RESULT_PANELS[testName] ? (
-                                <div className="grid min-w-[420px] grid-cols-2 gap-x-3 gap-y-2.5 xl:grid-cols-3">
-                                  {RESULT_PANELS[testName].map((reading) => {
-                                    const values = parsePanelResult(resultsForm[testName]?.result || "");
-                                    return (
-                                      <label key={reading.label} className="flex flex-col gap-1">
-                                        <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                                          {reading.label}
-                                        </span>
-                                        <AnswerSelect
-                                          ariaLabel={`${testName} – ${reading.label}`}
-                                          value={values[reading.label] ?? ""}
-                                          options={reading.options}
-                                          normal={reading.normal}
-                                          required
-                                          disabled={request.status === "Completed"}
-                                          onChange={(value) =>
-                                            handleResultChange(
-                                              testName,
-                                              "result",
-                                              formatPanelResult(RESULT_PANELS[testName], { ...values, [reading.label]: value }),
-                                            )
-                                          }
-                                        />
-                                      </label>
-                                    );
-                                  })}
-                                </div>
-                              ) : RESULT_OPTIONS[testName] ? (
-                                <div className="min-w-[180px]">
-                                  <AnswerSelect
-                                    ariaLabel={testName}
-                                    value={resultsForm[testName]?.result || ""}
-                                    options={RESULT_OPTIONS[testName].options}
-                                    normal={RESULT_OPTIONS[testName].normal}
-                                    required
-                                    disabled={request.status === "Completed"}
-                                    onChange={(value) => handleResultChange(testName, "result", value)}
-                                  />
-                                </div>
-                              ) : (
+        <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          {/* Main column: accept, or enter the results */}
+          <div className="flex min-w-0 flex-col gap-5">
+            {request.status === "Pending" ? (
+              <div className={`${CARD} flex flex-col items-center gap-4 px-6 py-8 text-center`}>
+                <div>
+                  <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">Ready to start?</h2>
+                  <p className="mx-auto mt-1 max-w-md text-sm text-zinc-600 dark:text-zinc-400">
+                    Taking the request assigns it to you, so no one else works on the same samples.
+                  </p>
+                </div>
+                <div className="flex flex-wrap justify-center gap-1.5">
+                  {request.requestedInvestigatonNames.map((t) => (
+                    <span
+                      key={t}
+                      className="rounded-md bg-zinc-100 px-2 py-0.5 text-xs font-medium text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAccept}
+                  disabled={isAccepting}
+                  className="rounded-xl bg-[#0f766e] px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isAccepting ? "Taking…" : "Take request & start tests"}
+                </button>
+                {error && (
+                  <p className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
+                    {error}
+                  </p>
+                )}
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-50">
+                    {isLocked ? "Results sent" : "Enter the results"}
+                  </h2>
+                  {!isLocked && (
+                    <span className="text-sm font-medium text-zinc-600 tabular-nums dark:text-zinc-400">
+                      {enteredCount} of {totalCount} entered
+                    </span>
+                  )}
+                </div>
+
+                {groupedTestNames.map(([category, testNames]) => (
+                  <section key={category} className={CARD}>
+                    <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+                      {category}
+                    </h3>
+                    <div className="flex flex-col divide-y divide-zinc-100 dark:divide-zinc-800">
+                      {testNames.map((testName) => {
+                        const form = resultsForm[testName];
+                        const isPanel = !!RESULT_PANELS[testName];
+                        const hasOptions = !!RESULT_OPTIONS[testName];
+                        return (
+                          <div key={testName} className="flex flex-col gap-2.5 py-3 first:pt-0 last:pb-0">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="font-semibold text-zinc-900 dark:text-zinc-100">{testName}</p>
+                              <InterpretationPicker
+                                label={testName}
+                                value={form?.interp ?? "Normal"}
+                                disabled={isLocked}
+                                onChange={(v) => handleResultChange(testName, "interp", v)}
+                              />
+                            </div>
+                            {isPanel ? (
+                              <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 sm:grid-cols-3">
+                                {RESULT_PANELS[testName].map((reading) => {
+                                  const values = parsePanelResult(form?.result || "");
+                                  return (
+                                    <label key={reading.label} className="flex flex-col gap-1">
+                                      <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                                        {reading.label}
+                                      </span>
+                                      <AnswerSelect
+                                        ariaLabel={`${testName} – ${reading.label}`}
+                                        value={values[reading.label] ?? ""}
+                                        options={reading.options}
+                                        normal={reading.normal}
+                                        required
+                                        disabled={isLocked}
+                                        onChange={(value) =>
+                                          handleResultChange(
+                                            testName,
+                                            "result",
+                                            formatPanelResult(RESULT_PANELS[testName], { ...values, [reading.label]: value }),
+                                          )
+                                        }
+                                      />
+                                    </label>
+                                  );
+                                })}
+                              </div>
+                            ) : hasOptions ? (
+                              <div className="max-w-sm">
+                                <AnswerSelect
+                                  ariaLabel={testName}
+                                  value={form?.result || ""}
+                                  options={RESULT_OPTIONS[testName].options}
+                                  normal={RESULT_OPTIONS[testName].normal}
+                                  required
+                                  disabled={isLocked}
+                                  onChange={(value) => handleResultChange(testName, "result", value)}
+                                />
+                              </div>
+                            ) : (
+                              <div className="flex max-w-md items-stretch gap-2">
                                 <input
                                   type="text"
+                                  inputMode="decimal"
                                   required
-                                  disabled={request.status === "Completed"}
-                                  value={resultsForm[testName]?.result || ""}
+                                  disabled={isLocked}
+                                  aria-label={`${testName} result`}
+                                  value={form?.result || ""}
                                   onChange={(e) => handleResultChange(testName, "result", e.target.value)}
-                                  className={`${FIELD_CLS} min-w-[160px]`}
-                                  placeholder={RESULT_HINTS[testName] ?? "e.g. 11.5, Positive"}
+                                  className={`${FIELD_CLS} tabular-nums`}
+                                  placeholder={RESULT_HINTS[testName] ?? "Result"}
                                 />
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5">
-                              {RESULT_PANELS[testName] ? (
-                                <span className="text-zinc-400">—</span>
-                              ) : (
-                              <input
-                                type="text"
-                                disabled={request.status === "Completed"}
-                                value={resultsForm[testName]?.unit || ""}
-                                onChange={(e) => handleResultChange(testName, "unit", e.target.value)}
-                                className="w-full min-w-[80px] rounded-lg border border-zinc-300 bg-zinc-50/50 px-3 py-2 text-sm text-zinc-900 outline-none transition-colors focus:border-teal-500 focus:bg-white focus:ring-4 focus:ring-teal-500/10 disabled:opacity-70 dark:border-zinc-700 dark:bg-zinc-950/50 dark:text-white dark:focus:bg-zinc-900"
-                                placeholder="mg/dL"
-                              />
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5">
-                              <div className="relative min-w-[110px]">
-                                <select
-                                  disabled={request.status === "Completed"}
-                                  value={resultsForm[testName]?.interp || "Normal"}
-                                  onChange={(e) =>
-                                    handleResultChange(
-                                      testName,
-                                      "interp",
-                                      e.target.value,
-                                    )
-                                  }
-                                  className={`w-full appearance-none rounded-lg border border-zinc-300 px-3 py-2 pr-8 text-sm outline-none transition-all focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10 disabled:opacity-70 dark:border-zinc-700 dark:text-white ${
-                                    resultsForm[testName]?.interp === "Critical"
-                                      ? "border-red-300 bg-red-50 font-bold text-red-900 dark:border-red-800 dark:bg-red-950/30 dark:text-red-400"
-                                      : resultsForm[testName]?.interp === "Abnormal"
-                                        ? "border-orange-300 bg-orange-50 text-orange-900 dark:border-orange-800 dark:bg-orange-950/30 dark:text-orange-400"
-                                        : "bg-zinc-50/50 text-zinc-900 focus:bg-white dark:bg-zinc-950/50 dark:focus:bg-zinc-900"
-                                  }`}
-                                >
-                                  <option value="Normal">Normal</option>
-                                  <option value="Abnormal">Abnormal</option>
-                                  <option value="Critical">Critical</option>
-                                </select>
-                                <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-zinc-400">
-                                  <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
-                                  </svg>
-                                </div>
+                                <input
+                                  type="text"
+                                  disabled={isLocked}
+                                  aria-label={`${testName} unit`}
+                                  value={form?.unit || ""}
+                                  onChange={(e) => handleResultChange(testName, "unit", e.target.value)}
+                                  className={`${FIELD_CLS} w-28 shrink-0`}
+                                  placeholder="Unit"
+                                />
                               </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </Fragment>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+
+                <label className={`${CARD} flex flex-col gap-1.5 text-sm font-semibold text-zinc-700 dark:text-zinc-300`}>
+                  Note to the requesting nurse
+                  <textarea
+                    rows={2}
+                    disabled={isLocked}
+                    value={labNotes}
+                    onChange={(e) => setLabNotes(e.target.value)}
+                    placeholder="Sample quality, delays, a test that could not be done, follow-up needed…"
+                    className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-normal text-zinc-900 outline-none focus:border-teal-500 disabled:opacity-70 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
+                  />
+                </label>
+
+                {error && (
+                  <p className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
+                    {error}
+                  </p>
+                )}
+
+                {request.status === "In Progress" &&
+                  (reviewing ? (
+                    <div className="rounded-xl border-2 border-teal-600 bg-white p-4 shadow-sm dark:bg-zinc-900">
+                      <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-50">Check before sending</h3>
+                      <ul className="mt-2 divide-y divide-zinc-100 text-sm dark:divide-zinc-800">
+                        {request.requestedInvestigatonNames.map((name) => {
+                          const f = resultsForm[name];
+                          return (
+                            <li key={name} className="flex flex-wrap items-baseline justify-between gap-2 py-1.5">
+                              <span className="text-zinc-600 dark:text-zinc-400">{name}</span>
+                              <span
+                                className={`font-semibold tabular-nums ${
+                                  f?.interp === "Critical"
+                                    ? "text-red-600"
+                                    : f?.interp === "Abnormal"
+                                      ? "text-orange-600"
+                                      : "text-zinc-900 dark:text-zinc-100"
+                                }`}
+                              >
+                                {f?.result} {f?.unit} · {f?.interp}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                      <div className="mt-3 flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReviewing(false)}
+                          className="rounded-xl border border-zinc-300 px-5 py-2.5 text-sm font-semibold text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300"
+                        >
+                          Back to edit
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={isSubmitting}
+                          className="rounded-xl bg-[#0f766e] px-6 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {isSubmitting ? "Sending…" : "Send results to the nurse"}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        className="rounded-xl bg-[#0f766e] px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-teal-800"
+                      >
+                        Review results
+                      </button>
+                    </div>
+                  ))}
+              </form>
+            )}
+          </div>
+
+          {/* Side column: why the tests were asked for, and earlier results */}
+          <aside className="flex flex-col gap-5">
+            <section className={CARD}>
+              <h2 className={CARD_TITLE}>Why these tests</h2>
+              <InfoRow label="Visit">{visitLabel}</InfoRow>
+              {request.facility && <InfoRow label="Facility">{request.facility}</InfoRow>}
+              {(request.clinicalNotes || request.visitNotes) && (
+                <p className="mt-2 rounded-lg bg-zinc-50 p-2.5 text-sm text-zinc-700 dark:bg-zinc-950/40 dark:text-zinc-300">
+                  {request.clinicalNotes || request.visitNotes}
+                </p>
+              )}
+              {request.symptomTags.length > 0 && (
+                <div className="mt-3">
+                  <p className="mb-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">Signs at the visit</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {request.symptomTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-md bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-900"
+                      >
+                        {symptomLabel.get(tag) ?? tag}
+                      </span>
                     ))}
-                  </tbody>
-                </table>
+                  </div>
+                </div>
+              )}
+              {vitals && (
+                <div className="mt-3 border-t border-zinc-100 pt-2 dark:border-zinc-800">
+                  <p className="mb-0.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">Vitals at the visit</p>
+                  {vitals.bpSystolic != null && (
+                    <InfoRow label="Blood pressure">
+                      {vitals.bpSystolic}/{vitals.bpDiastolic ?? "—"} mmHg
+                    </InfoRow>
+                  )}
+                  {vitals.temperature != null && <InfoRow label="Temperature">{vitals.temperature} °C</InfoRow>}
+                  {vitals.pulse != null && <InfoRow label="Pulse">{vitals.pulse} bpm</InfoRow>}
+                  {vitals.respiratoryRate != null && <InfoRow label="Breathing">{vitals.respiratoryRate} /min</InfoRow>}
+                  {vitals.weight != null && <InfoRow label="Weight">{vitals.weight} kg</InfoRow>}
+                  {vitals.fetalHeartRate != null && <InfoRow label="Fetal heart rate">{vitals.fetalHeartRate} bpm</InfoRow>}
+                </div>
+              )}
+              <div className="mt-2 border-t border-zinc-100 pt-2 dark:border-zinc-800">
+                <InfoRow label="Blood group">
+                  {request.bloodGroup ? `${request.bloodGroup}${request.rhFactor === "positive" ? "+" : request.rhFactor === "negative" ? "−" : ""}` : "Not known"}
+                </InfoRow>
               </div>
+              {hasAllergies && (
+                <p className="mt-2 rounded-lg bg-red-50 px-2.5 py-2 text-sm font-semibold text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                  Allergies: {request.allergies}
+                </p>
+              )}
+            </section>
 
-              <label className="mt-4 flex flex-col gap-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-300">
-                Note to requesting nurse
-                <textarea
-                  rows={2}
-                  disabled={request.status === "Completed"}
-                  value={labNotes}
-                  onChange={(e) => setLabNotes(e.target.value)}
-                  placeholder="Anything the requesting nurse should know — sample quality, delays, follow-up needed…"
-                  className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-teal-500 disabled:opacity-70 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
-                />
-              </label>
-            </div>
-
-            {error && (
-              <p className="rounded-lg border border-red-300 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
-                {error}
-              </p>
-            )}
-            {request.status === "In Progress" && (
-              <div className="flex justify-end pt-2">
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="rounded-xl bg-teal-900 px-8 py-3.5 text-sm font-semibold text-white shadow-lg shadow-teal-900/20 transition-all hover:-translate-y-0.5 hover:bg-teal-800 hover:shadow-xl active:translate-y-0 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {isSubmitting ? "Submitting…" : "Submit Laboratory Results"}
-                </button>
-              </div>
-            )}
-          </form>
-        )}
+            <section className={CARD}>
+              <h2 className={CARD_TITLE}>Previous results</h2>
+              {request.previousResults && request.previousResults.results.length > 0 ? (
+                <>
+                  <p className="mb-1 text-xs text-zinc-500 dark:text-zinc-400">
+                    {formatExactDateTime(request.previousResults.date)}
+                  </p>
+                  {request.previousResults.results.map((r) => (
+                    <InfoRow key={r.id} label={r.testName}>
+                      <span
+                        className={
+                          r.interpretation === "Critical"
+                            ? "text-red-600"
+                            : r.interpretation === "Abnormal"
+                              ? "text-orange-600"
+                              : undefined
+                        }
+                      >
+                        {r.result} {r.unit}
+                      </span>
+                    </InfoRow>
+                  ))}
+                </>
+              ) : (
+                <p className="text-sm text-zinc-500 dark:text-zinc-400">No earlier results for this patient.</p>
+              )}
+            </section>
+          </aside>
+        </div>
       </div>
     </>
   );

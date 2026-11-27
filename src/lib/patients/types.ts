@@ -98,7 +98,27 @@ export interface LabRequest {
   facility: string;
   requestedInvestigatonNames: string[];
   clinicalNotes: string;
+  /** The nurse's notes on the visit the tests were asked for at. */
+  visitNotes: string;
   allergies?: string;
+  bloodGroup?: string;
+  rhFactor?: string;
+  /** Symptoms ticked at that visit (checklist tags). */
+  symptomTags: string[];
+  /** Vitals taken at that visit. */
+  vitals?: {
+    bpSystolic?: number;
+    bpDiastolic?: number;
+    temperature?: number;
+    pulse?: number;
+    respiratoryRate?: number;
+    weight?: number;
+    fetalHeartRate?: number;
+  };
+  /** Weeks pregnant today. */
+  currentGestationWeeks: number | null;
+  /** The patient's latest earlier panel (on a single request only). */
+  previousResults?: { date: string; results: LabTestResult[] };
   results: LabTestResult[];
   acceptedBy?: string;
   acceptedAt?: string;

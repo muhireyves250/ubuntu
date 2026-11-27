@@ -30,9 +30,11 @@ export interface LabCatalog {
   categories: { category: string; tests: string[] }[];
   singleAnswers: Record<string, SingleResultOptions>;
   panels: Record<string, PanelReading[]>;
+  /** The unit each measured test is recorded in (e.g. Hb in g/dL). */
+  units: Record<string, string>;
 }
 
-const EMPTY_CATALOG: LabCatalog = { categories: [], singleAnswers: {}, panels: {} };
+const EMPTY_CATALOG: LabCatalog = { categories: [], singleAnswers: {}, panels: {}, units: {} };
 
 export function useLabCatalogQuery() {
   return useQuery({
@@ -44,7 +46,9 @@ export function useLabCatalogQuery() {
 }
 
 export function useLabCatalog(): LabCatalog {
-  return useLabCatalogQuery().data ?? EMPTY_CATALOG;
+  const data = useLabCatalogQuery().data;
+  // Older backends send no units.
+  return data ? { ...data, units: data.units ?? {} } : EMPTY_CATALOG;
 }
 
 export const OTHER_OPTION = "__other__";

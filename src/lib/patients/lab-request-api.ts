@@ -47,6 +47,12 @@ interface BackendLabResultRow {
 interface BackendLabRequest {
   /** The completed panel as display rows (from the API). */
   results: BackendLabResultRow[];
+  /** The visit's symptoms as checklist tags. */
+  symptomTags: string[];
+  /** Weeks pregnant today (not the ANC week the visit was logged at). */
+  currentGestationWeeks: number | null;
+  /** The patient's latest earlier panel (only on a single request). */
+  previousResults?: { date: string; results: BackendLabResultRow[] } | null;
   id: string;
   priority: "NORMAL" | "URGENT" | "EMERGENCY";
   status: "PENDING" | "IN_PROGRESS" | "COMPLETED";
@@ -59,6 +65,16 @@ interface BackendLabRequest {
     visitType: "SCHEDULED" | "UNSCHEDULED" | "EMERGENCY";
     gestationalWeek: number | null;
     ancNumber: number | null;
+    notes: string | null;
+    vitalSigns: {
+      systolic: number | null;
+      diastolic: number | null;
+      temperature: number | null;
+      pulse: number | null;
+      respiratoryRate: number | null;
+      weight: number | null;
+      fetalHeartRate: number | null;
+    } | null;
     pregnancy: {
       id: string;
       pregnancyNumber: number;
@@ -70,6 +86,9 @@ interface BackendLabRequest {
         dateOfBirth: string;
         age: number;
         phone: string;
+        allergies: string | null;
+        bloodGroup: string | null;
+        rhFactor: string | null;
       };
     };
   };
@@ -108,11 +127,10 @@ const INTERPRETATION_TO_FRONTEND: Record<string, LabTestResult["interpretation"]
   CRITICAL: "Critical",
 };
 
-function toFrontendLabRequest(r: BackendLabRequest): LabRequest {
-  const { patient } = r.visit.pregnancy;
-  // The API sends the completed panel as display rows; the comment thread
-  // is on the first row only.
-  const results: LabTestResult[] = r.results.map((row) => ({
+// The API sends a completed panel as display rows; the comment thread is
+// on the first row only.
+function toFrontendRows(rows: BackendLabResultRow[]): LabTestResult[] {
+  return rows.map((row) => ({
     id: row.id,
     labResultId: row.labResultId,
     testName: row.testName,
@@ -132,6 +150,12 @@ function toFrontendLabRequest(r: BackendLabRequest): LabRequest {
       createdAt: c.createdAt,
     })),
   }));
+}
+
+function toFrontendLabRequest(r: BackendLabRequest): LabRequest {
+  const { patient } = r.visit.pregnancy;
+  const results = toFrontendRows(r.results);
+  const vitals = r.visit.vitalSigns ?? null;
 
   return {
     id: r.id,
@@ -143,6 +167,7 @@ function toFrontendLabRequest(r: BackendLabRequest): LabRequest {
     pregnancyNumber: r.visit.pregnancy.pregnancyNumber,
     visitNumber: r.visit.ancNumber ?? 0,
     gestationalAge: r.visit.gestationalWeek ? `${r.visit.gestationalWeek} weeks` : "-",
+    currentGestationWeeks: r.currentGestationWeeks ?? null,
     requestDate: r.createdAt,
     requestingNurseId: `${r.requestedBy.firstName} ${r.requestedBy.lastName}`,
     requestedById: r.requestedBy.id,
@@ -152,7 +177,26 @@ function toFrontendLabRequest(r: BackendLabRequest): LabRequest {
     facility: r.facility.name,
     requestedInvestigatonNames: r.requestedTests,
     clinicalNotes: r.notes ?? "",
-    allergies: undefined,
+    visitNotes: r.visit.notes ?? "",
+    allergies: patient.allergies ?? undefined,
+    bloodGroup: patient.bloodGroup ?? undefined,
+    rhFactor: patient.rhFactor ?? undefined,
+    // Older backends don't send these; show nothing rather than break.
+    symptomTags: r.symptomTags ?? [],
+    vitals: vitals
+      ? {
+          bpSystolic: vitals.systolic ?? undefined,
+          bpDiastolic: vitals.diastolic ?? undefined,
+          temperature: vitals.temperature ?? undefined,
+          pulse: vitals.pulse ?? undefined,
+          respiratoryRate: vitals.respiratoryRate ?? undefined,
+          weight: vitals.weight ?? undefined,
+          fetalHeartRate: vitals.fetalHeartRate ?? undefined,
+        }
+      : undefined,
+    previousResults: r.previousResults
+      ? { date: r.previousResults.date, results: toFrontendRows(r.previousResults.results) }
+      : undefined,
     results,
     acceptedBy: r.assignedTo ? `${r.assignedTo.firstName} ${r.assignedTo.lastName}` : undefined,
     acceptedAt: r.acceptedAt ?? undefined,
