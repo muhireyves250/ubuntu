@@ -29,8 +29,28 @@ export function RiskReviewPanel({ visitId, canDecide }: { visitId: string; canDe
   const decide = useDecideRisk(visitId);
   const [chosen, setChosen] = useState<RiskLevel | null>(null);
   const [note, setNote] = useState("");
+  // Folds the panel to one line (colour + Show) to give the page more room.
+  const [hidden, setHidden] = useState(false);
 
   if (!review) return null;
+
+  if (hidden) {
+    return (
+      <section
+        aria-label="Risk colour"
+        className="flex items-center justify-between gap-3 rounded-xl border border-zinc-300 bg-white px-4 py-2 shadow-sm dark:border-zinc-700 dark:bg-zinc-900"
+      >
+        <RiskBadge level={review.level} size="sm" />
+        <button
+          type="button"
+          onClick={() => setHidden(false)}
+          className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400"
+        >
+          Show
+        </button>
+      </section>
+    );
+  }
 
   const finalLevel = chosen ?? review.level;
   const lowering = RANK[finalLevel] < RANK[review.level];
@@ -54,6 +74,13 @@ export function RiskReviewPanel({ visitId, canDecide }: { visitId: string; canDe
             Suggested colour — waiting for a clinician&apos;s decision.
           </span>
         )}
+        <button
+          type="button"
+          onClick={() => setHidden(true)}
+          className="ml-auto text-xs font-semibold text-teal-700 hover:underline dark:text-teal-400"
+        >
+          Hide
+        </button>
       </div>
 
       {review.outcome && (

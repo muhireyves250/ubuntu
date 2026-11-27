@@ -224,4 +224,17 @@ describe("RiskReviewPanel", () => {
       expect(screen.queryByText(/case closed/i)).not.toBeInTheDocument();
     });
   });
+
+  it("hides to one line with the colour, and shows again", async () => {
+    showReview(decided);
+    setup(true);
+    await userEvent.click(await screen.findByRole("button", { name: "Hide" }));
+    expect(screen.getByText("Red")).toBeInTheDocument();
+    expect(screen.queryByText("Seen and confirmed")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save decision" })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(screen.getByText("Seen and confirmed")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save decision" })).toBeInTheDocument();
+  });
 });
