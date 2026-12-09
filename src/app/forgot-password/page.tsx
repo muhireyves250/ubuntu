@@ -3,19 +3,26 @@
 import { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { requestPasswordReset } from "@/lib/auth/account-api";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    setError(null);
+    try {
+      await requestPasswordReset(email.trim());
       setSubmitted(true);
-    }, 800);
+    } catch {
+      setError("We couldn’t send the reset link. Check your connection and try again.");
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   return (
@@ -62,12 +69,14 @@ export default function ForgotPasswordPage() {
                 </svg>
               </div>
               <p className="text-sm font-medium text-zinc-800">
-                Check your email for a reset link
+                Reset requested
               </p>
               <p className="text-xs text-zinc-500">
-                We sent a password reset link to{" "}
-                <span className="font-medium text-zinc-700">{email}</span>.
-                It expires in 30 minutes.
+                If an account exists for{" "}
+                <span className="font-medium text-zinc-700">{email}</span>,
+                a password reset link will be sent to it. The link expires in
+                15 minutes. If no email arrives, ask your hospital
+                administrator to reset your password.
               </p>
               <Link
                 href="/login"
@@ -89,6 +98,12 @@ export default function ForgotPasswordPage() {
                   className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-zinc-900 outline-none transition-colors focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
                 />
               </label>
+
+              {error && (
+                <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-600">
+                  {error}
+                </p>
+              )}
 
               <button
                 type="submit"

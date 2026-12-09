@@ -4,6 +4,10 @@ import { Suspense, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { ApiError } from "@/lib/api/client";
+import { resetPassword } from "@/lib/auth/account-api";
+
+const MIN_PASSWORD_LENGTH = 8;
 
 function ResetPasswordForm() {
   const router = useRouter();
@@ -15,9 +19,11 @@ function ResetPasswordForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [done, setDone] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
+  const tooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH;
   const passwordsMatch = password.length > 0 && password === confirm;
-  const canSubmit = passwordsMatch && !isLoading;
+  const canSubmit = passwordsMatch && !tooShort && !isLoading;
 
   useEffect(() => {
     if (done) {
@@ -62,14 +68,23 @@ function ResetPasswordForm() {
     );
   }
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSubmit) return;
+    if (!canSubmit || !token) return;
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    setError(null);
+    try {
+      await resetPassword(token, password);
       setDone(true);
-    }, 800);
+    } catch (err) {
+      setError(
+        err instanceof ApiError && err.statusCode === 400
+          ? "This link is invalid or has expired. Please request a new one."
+          : "We couldn’t reset your password. Check your connection and try again.",
+      );
+    } finally {
+      setIsLoading(false);
+    }
   }
 
   return (
@@ -82,6 +97,8 @@ function ResetPasswordForm() {
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            minLength={MIN_PASSWORD_LENGTH}
+            autoComplete="new-password"
             placeholder="Enter new password"
             className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-zinc-900 outline-none transition-colors focus:border-teal-500 focus:ring-2 focus:ring-teal-100"
           />
@@ -103,6 +120,9 @@ function ResetPasswordForm() {
             )}
           </button>
         </div>
+        <span className={`text-xs ${tooShort ? "text-red-500" : "text-zinc-400"}`}>
+          At least {MIN_PASSWORD_LENGTH} characters.
+        </span>
       </label>
 
       <label className="flex flex-col gap-1.5 text-sm font-medium text-zinc-700">
@@ -123,6 +143,15 @@ function ResetPasswordForm() {
           <span className="text-xs text-red-500">Passwords do not match</span>
         )}
       </label>
+
+      {error && (
+        <p role="alert" className="rounded-xl bg-red-50 px-3.5 py-2.5 text-xs text-red-600">
+          {error}{" "}
+          <Link href="/forgot-password" className="font-semibold underline">
+            Request a new link
+          </Link>
+        </p>
+      )}
 
       <button
         type="submit"

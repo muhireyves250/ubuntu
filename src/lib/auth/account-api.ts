@@ -20,6 +20,16 @@ export function changePassword(currentPassword: string, newPassword: string): Pr
   return noContent("/auth/change-password", { currentPassword, newPassword });
 }
 
+/** Asks for a reset link. Succeeds whether or not the email has an account. */
+export function requestPasswordReset(email: string): Promise<void> {
+  return noContent("/auth/forgot-password", { email });
+}
+
+/** Sets a new password with the token from a reset link. */
+export function resetPassword(resetToken: string, newPassword: string): Promise<void> {
+  return noContent("/auth/reset-password", { token: resetToken, newPassword });
+}
+
 /** Invalidates every session for this account, on all devices. */
 export function signOutEverywhere(): Promise<void> {
   return noContent("/auth/logout");
