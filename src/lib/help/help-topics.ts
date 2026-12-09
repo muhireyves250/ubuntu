@@ -55,9 +55,9 @@ export const HELP_TOPICS: HelpTopic[] = [
     keywords: ["visit", "assessment", "record visit", "anc visit", "checkup", "check-up", "vitals", "vital signs", "blood pressure", "consultation"],
     steps: [
       "Open the patient's page and choose the “New Assessment” tab.",
-      "Work through the steps: Vital signs, Symptoms, Labs, Consultation, Risk review, Final diagnosis, Treatment, Consumables, Vaccination and Summary.",
-      "If you request lab tests in the Labs step, the patient waits on “awaiting labs” until the lab sends results — then finish the assessment.",
-      "Finalize on the Summary step. The visit appears under the “Visit” tab and updates her risk colour.",
+      "Work through the five steps: Vitals, Symptoms, Consultation, Labs and Summary. On Summary, click “Continue to Risk Review” (or “Submit Request to Laboratory” if you ordered tests). This records the visit.",
+      "If you ordered lab tests, the assessment waits on “Awaiting Laboratory Results” and unlocks by itself when the lab sends results.",
+      "Then finish in six steps: Risk Review (confirm or change the colour), Final Diagnosis, Treatment, Consumables, Followup and Vaccination. Click “Finish Assessment”.",
     ],
     pages: ["/dashboard/nurse/patients"],
   },
@@ -68,7 +68,8 @@ export const HELP_TOPICS: HelpTopic[] = [
     keywords: ["lab", "laboratory", "test", "request lab", "blood test", "urine", "hemoglobin", "hb", "sample", "investigation"],
     steps: [
       "Start a New Assessment on the patient's page.",
-      "In the Labs step, pick the tests you need (blood, urine, screening & imaging, other).",
+      "In step 4, Labs, choose “Order laboratory tests” and tick the tests you need. Use “Other tests” for any not listed, and “Notes for laboratory” for the clinical reason.",
+      "On the Summary step, click “Submit Request to Laboratory”.",
       "The request goes to your facility's laboratory nurses. You'll be alerted when results are back — critical results are flagged.",
     ],
   },
@@ -82,6 +83,8 @@ export const HELP_TOPICS: HelpTopic[] = [
       "Click “Actions” at the top right, then “Create referral”.",
       "Choose the receiving facility, the urgency (routine, urgent or emergency) and write the reason.",
       "Emergency referrals are shown to every facility able to manage them; the first to accept takes the patient. Track them in Referral Log.",
+      "The facility that accepted the case closes it: click “Close Case” on its row in Referral Log (or “Close this case” on the patient's page), choose the outcome and write the outcome statement.",
+      "If the outcome is “Referred to another facility”, choose where; the button reads “Close & Refer Onward” and a new referral is opened.",
     ],
     link: { href: "/dashboard/nurse/referrals", label: "Open Referral Log" },
     pages: ["/dashboard/nurse/referrals"],
@@ -191,7 +194,8 @@ export const HELP_TOPICS: HelpTopic[] = [
     keywords: ["specialist", "gynecologist", "recommendation", "notes", "doctor advice", "acknowledge recommendation"],
     steps: [
       "Gynecologists leave recommendations in the patient's “Specialist Notes” tab.",
-      "The responsible nurse reads them there and clicks “Acknowledge” to confirm.",
+      "The nurse reads the recommendation, writes what was done in the response box and clicks “Send Response”.",
+      "The gynecologist then sees the response and confirms it with “Acknowledge”.",
     ],
   },
   {
@@ -201,7 +205,7 @@ export const HELP_TOPICS: HelpTopic[] = [
     keywords: ["pharmacy", "inventory", "stock", "medicine", "drug", "restock", "add item", "consumable", "cart"],
     steps: [
       "Open Pharmacy Inventory from the menu.",
-      "To add a new item, fill in the form at the top (name, drug or consumable, unit, quantity, reorder level, unit price) and click “Add Item”.",
+      "To add a new item, fill in the form at the top (Item name, Category, Unit, Quantity on hand, Reorder level, Unit price (Fr)) and click “Add Item”.",
       "To change stock on an existing item, type a quantity on its row and click “+ Restock” or “− Remove”.",
       "Badges show In Stock, Low Stock (at or below the reorder level) or Out of Stock.",
     ],
@@ -215,10 +219,10 @@ export const HELP_TOPICS: HelpTopic[] = [
     keywords: ["lab request", "results", "accept request", "submit results", "process", "urinalysis", "urine analysis", "enter results"],
     steps: [
       "Open Lab Requests and click a pending request.",
-      "Click “Accept Request & Begin Tests” — this locks it to you.",
+      "Click “Take request & start tests” — this assigns it to you.",
       "Enter each result. Many tests have a list of answers; panels like Urine Analysis have one dropdown per reading. Pick “Other…” to type a result that isn't listed.",
       "Check the interpretation (it's suggested as Abnormal when a value is out of range) and mark Critical where needed.",
-      "Add a note for the requesting nurse if useful, then click “Submit Laboratory Results”. Critical results alert the nurse.",
+      "Click “Review results” (every test needs a result), add a note for the requesting nurse if useful, then click “Send results to the nurse”. Critical results alert the nurse.",
     ],
     link: { href: "/dashboard/lab/requests", label: "Open Lab Requests" },
     pages: ["/dashboard/lab/requests", "/dashboard/lab"],
@@ -269,8 +273,12 @@ export const HELP_TOPICS: HelpTopic[] = [
     id: "reports",
     question: "Where are the facility reports?",
     roles: ["hospital_admin"],
-    keywords: ["report", "statistics", "maternal care report", "referral report", "laboratory report", "export", "numbers"],
-    steps: ["Open Reports from the menu for maternal care, referral and laboratory reports for your facility."],
+    keywords: ["report", "statistics", "maternal care report", "referral report", "laboratory report", "staff performance", "export", "numbers"],
+    steps: [
+      "Open Reports from the menu.",
+      "Choose a tab: Maternal Care, Referral, Laboratory or Staff Performance. Every report covers your facility only.",
+      "Choose the period at the top right: last 7, 30 or 90 days, or all time.",
+    ],
     link: { href: "/dashboard/hospital-admin/reports", label: "Open Reports" },
   },
   {
@@ -290,9 +298,8 @@ export const HELP_TOPICS: HelpTopic[] = [
     question: "I forgot my password — what do I do?",
     keywords: ["forgot", "forgotten", "reset password", "cant sign in", "can't log in", "locked out", "login problem"],
     steps: [
-      "On the sign-in page, click “Forgot password?”.",
-      "Enter your email; you'll receive a link to set a new password.",
-      "If you don't get the email, ask your facility administrator to reset it for you.",
+      "Ask your hospital administrator to reset it for you in Staff Management, then sign in with the new password.",
+      "The “Forgot password?” link on the sign-in page asks for a reset link, but reset emails are not being sent yet — don't wait for one.",
     ],
   },
   {
