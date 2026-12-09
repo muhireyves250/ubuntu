@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { isEngineWording } from "../test/engine-wording";
 
 /**
  * Nobody using the system is told how a risk colour is worked out: the words
@@ -10,8 +11,6 @@ import { describe, expect, it } from "vitest";
  */
 
 const SRC = path.resolve(__dirname, "..");
-const ENGINE_WORDS = /\b(rules?|rule engine|model|algorithm)\b|machine learning/i;
-const FORBIDDEN = { test: (line: string) => /\bAI\b/.test(line) || ENGINE_WORDS.test(line) };
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -37,16 +36,16 @@ describe("no engine wording", () => {
   });
 
   it("flags engine wording when it is there", () => {
-    expect(visibleText('<h3>AI Prediction</h3>').some((l) => FORBIDDEN.test(l))).toBe(true);
-    expect(visibleText('const a = "Triggered rules";').some((l) => FORBIDDEN.test(l))).toBe(true);
-    expect(visibleText("// the model said so").some((l) => FORBIDDEN.test(l))).toBe(false);
+    expect(visibleText('<h3>AI Prediction</h3>').some((l) => isEngineWording(l))).toBe(true);
+    expect(visibleText('const a = "Triggered rules";').some((l) => isEngineWording(l))).toBe(true);
+    expect(visibleText("// the model said so").some((l) => isEngineWording(l))).toBe(false);
   });
 
   it("names neither the AI nor the rules anywhere a user can read it", () => {
     const hits: string[] = [];
     for (const file of sourceFiles(SRC)) {
       visibleText(readFileSync(file, "utf8")).forEach((line, i) => {
-        if (FORBIDDEN.test(line)) hits.push(`${path.relative(SRC, file)}:${i + 1}: ${line.trim().slice(0, 100)}`);
+        if (isEngineWording(line)) hits.push(`${path.relative(SRC, file)}:${i + 1}: ${line.trim().slice(0, 100)}`);
       });
     }
     expect(hits).toEqual([]);

@@ -1,36 +1,35 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# UbuntuMed web
 
-## Getting Started
+The web app for UbuntuMed, an antenatal-care platform used in Rwandan health
+facilities. Nurses, laboratory nurses, gynecologists, hospital administrators,
+community health workers and pharmacists each get their own dashboard.
 
-First, run the development server:
+Built with Next.js 16 (App Router), React 19, Tailwind CSS v4 and TanStack
+Query. It needs the UbuntuMed API running.
+
+## Quick start
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
+echo "NEXT_PUBLIC_API_URL=<address of the running API, ending in /api>" > .env.local
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Then open the address `pnpm dev` prints. The API must run on a different port from this app (the API's default port is also 3000). Use pnpm, not npm, yarn or bun.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Checks
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm test    # Vitest, Testing Library and MSW
+pnpm lint    # ESLint
+pnpm build   # production build
+```
 
-## Learn More
+## Documentation
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **User manual:** `user-manual/`, written for nurses, CHWs, facility managers
+  and partners and published through GitBook (`.gitbook.yaml`). A test
+  (`src/lib/user-manual.test.ts`) keeps it complete and free of private details.
+  Run `pnpm manual:screenshots` to retake its screenshots against a running app.
+- **Developer docs:** they live in the private API repository (`Antenatal-api`);
+  run `pnpm docs` there.

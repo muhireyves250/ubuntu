@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "manual:screenshots": "node scripts/manual-screenshots.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.101.4",
@@ -28,6 +29,7 @@
     "eslint-config-next": "16.2.9",
     "happy-dom": "^21.0.4",
     "msw": "^2.15.0",
+    "playwright": "1.64.1",
     "tailwindcss": "^4",
     "typescript": "^5",
     "vitest": "^3.2.7"

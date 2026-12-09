@@ -1,0 +1,4 @@
+root: ./user-manual/
+structure:
+  readme: README.md
+  summary: SUMMARY.md

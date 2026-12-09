@@ -26,10 +26,13 @@ Tests sit beside the code as `*.test.ts(x)`. Fake the API with MSW (`src/test/se
 
 ## Architecture
 
-The project is a fresh Next.js App Router scaffold. All application code lives under `src/app/`:
+Web client for the UbuntuMed antenatal-care API. The API address comes from `NEXT_PUBLIC_API_URL` (`src/lib/api/client.ts`).
 
-- `layout.tsx` — root layout; applies Geist/Geist Mono fonts as CSS variables and wraps `<body>` in a flex column
-- `page.tsx` — home page (currently the default scaffold)
-- `globals.css` — global styles entry point
-
-There are no additional routes, components, or data-fetching layers yet.
+- `src/app/` — App Router pages: `login`, `forgot-password`, `reset-password`, and `dashboard/` with one folder per role (`nurse`, `lab`, `gynecologist`, `hospital-admin`, `chw`, `pharmacy`) plus shared `settings`. `dashboard/layout.tsx` holds the shared shell.
+- `src/lib/api/client.ts` — `apiFetch`: bearer token, unwraps the API's `{ data }` envelope, throws `ApiError`; a 401 on an authenticated call clears the session and returns to `/login`.
+- `src/lib/<area>/` (`patients`, `lab`, `reports`, `locations`, `auth`, …) — typed API modules (`*-api.ts`) with their React Query hooks. `query-client.ts` and `query-provider.tsx` set up TanStack Query.
+- `src/components/` — UI by area: `dashboard`, `patients`, `lab`, `auth`; `role-guard.tsx` wraps role pages.
+- Auth and roles: `src/lib/auth/` — `auth-context.tsx` keeps the session in `sessionStorage` (`session-storage.ts`); `role-routes.ts` maps each role to its dashboard path and its display name (`ROLE_LABEL`); `use-idle-sign-out.ts` signs out after the user's idle preference. A role opening another role's page is redirected to its own dashboard.
+- No-engine-wording rule: nothing the app shows may say "AI", "rules", "model", "algorithm" or "machine learning". The risk colour is "the system's assessment". Enforced by `src/lib/no-engine-wording.test.ts` using `src/test/engine-wording.ts`.
+- `user-manual/` — public GitBook manual (`.gitbook.yaml`); `src/lib/user-manual.test.ts` guards it (chapters present, no private details, same wording rule). `pnpm manual:screenshots` runs `scripts/manual-screenshots.mjs`.
+- Developer docs live in the private API repo (`pnpm docs` there), never in this repo.
