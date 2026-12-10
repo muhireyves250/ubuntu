@@ -1,0 +1,13 @@
+# GitBook site layout (site-wide Git Sync). The manual's pages are listed in
+# user-manual/SUMMARY.md. Never change "key": GitBook would replace the space.
+$schema: https://api.gitbook.com/gitbook-docs.yaml
+site:
+  title: UbuntuMed User Manual
+  structure:
+    - type: space
+      key: user-manual
+      title: User Manual
+      path: manual
+      default: true
+      content:
+        directory: ./user-manual
